@@ -1438,7 +1438,14 @@ function renderShiftOnly() {
       '<option value="A"' + (r.shift === 'A' ? ' selected' : '') + '>Μόνο 1η βάρδια</option>' +
       '<option value="B"' + (r.shift === 'B' ? ' selected' : '') + '>Μόνο 2η βάρδια</option></select>' +
       '<span style="display:inline-flex; gap:8px; flex-wrap:wrap;" title="Ημέρες που ισχύει ο περιορισμός">' + boxes + '</span>' +
-      '<button type="button" class="so-remove" data-name="' + escapeAttr(n) + '" aria-label="Αφαίρεση" style="background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;">×</button></div>';
+      '<button type="button" class="so-remove" data-name="' + escapeAttr(n) + '" aria-label="Αφαίρεση" style="background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;">×</button>' +
+      (function () {
+        const no = shiftOnlyNoLessonDays(n), tot = (r.days.length ? r.days : days).length;
+        if (!no.length) return '';
+        return '<div style="flex-basis:100%; font-size:12px; color:#9a5b00; background:rgba(230,160,40,.14); border-radius:6px; padding:4px 8px;">⚠ ' +
+          (no.length === tot ? 'Δεν έχει μάθημα ' + (r.shift === 'A' ? '1η' : '6η') + ' ώρα σε καμία από τις επιλεγμένες ημέρες — δεν θα μπει πουθενά σε εφημερία.'
+            : 'Δεν έχει μάθημα ' + (r.shift === 'A' ? '1η' : '6η') + ' ώρα: ' + escapeAttr(no.join(', ')) + ' — εκείνες τις ημέρες δεν θα μπει σε εφημερία.') + '</div>';
+      })() + '</div>';
   }).join('');
   const opts = names.filter(n => !state.shiftOnly[n])
     .map(n => '<option value="' + escapeAttr(n) + '">' + escapeAttr(n) + '</option>').join('');
@@ -1455,7 +1462,7 @@ function renderShiftOnly() {
   host.querySelectorAll('.so-val').forEach(el => el.addEventListener('change', e => {
     const n = e.target.dataset.name;
     state.shiftOnly[n].shift = e.target.value;
-    renderStats();
+    renderShiftOnly(); renderStats();
     autoRegen('Ο/Η ' + n + ' θα κάνει εφημερία μόνο στην ' + desc(n));
   }));
   host.querySelectorAll('.so-day').forEach(el => el.addEventListener('change', e => {
@@ -1463,7 +1470,7 @@ function renderShiftOnly() {
     const checked = Array.from(host.querySelectorAll('.so-day')).filter(c => c.dataset.name === n && c.checked).map(c => c.dataset.day);
     if (!checked.length) { e.target.checked = true; toastOrStatus('Διάλεξε τουλάχιστον μία ημέρα — ή πάτα × για να αφαιρεθεί ο περιορισμός.'); return; }
     state.shiftOnly[n].days = checked.length === days.length ? [] : checked;
-    renderStats();
+    renderShiftOnly(); renderStats();
     autoRegen('Ο/Η ' + n + ' θα κάνει εφημερία μόνο στην ' + desc(n));
   }));
   host.querySelectorAll('.so-remove').forEach(btn => btn.addEventListener('click', e => {
@@ -1471,6 +1478,16 @@ function renderShiftOnly() {
     renderShiftOnly(); renderStats();
     autoRegen('Αφαιρέθηκε ο περιορισμός βάρδιας');
   }));
+}
+/* Ημέρες του κανόνα «μόνο 1η/2η βάρδια» στις οποίες ο/η name δεν έχει μάθημα την ώρα της βάρδιας
+   (1η ώρα για την 1η βάρδια, 6η για τη 2η) — εκεί δεν μπορεί να μπει σε εφημερία. */
+function shiftOnlyNoLessonDays(name) {
+  const r = state.shiftOnly[name];
+  if (!r || !state.model) return [];
+  const t = state.model.teachers.find(x => x.name === name);
+  if (!t) return [];
+  const key = r.shift === 'A' ? 'p1' : 'p6';
+  return (r.days.length ? r.days : state.model.days).filter(d => state.model.days.indexOf(d) !== -1 && !(t.days[d] && t.days[d][key]));
 }
 function toastOrStatus(msg) { try { setStatus(msg); } catch (e) { /* αγνόησε */ } }
 
@@ -2138,6 +2155,10 @@ function computeStats() {
     const a = state.assignments[dayName];
     if (!a) return;
     new Set(a.slotsA.flat().concat(a.slotsB.flat())).forEach(n => dayCount.set(n, (dayCount.get(n) || 0) + 1));
+  });
+  Object.keys(state.shiftOnly).forEach(n => {
+    const no = shiftOnlyNoLessonDays(n);
+    if (no.length) issues.push({ level: 'warn', text: 'Ο/Η «' + n + '» έχει οριστεί μόνο για ' + (state.shiftOnly[n].shift === 'A' ? '1η' : '2η') + ' βάρδια αλλά δεν έχει μάθημα ' + (state.shiftOnly[n].shift === 'A' ? '1η' : '6η') + ' ώρα: ' + no.join(', ') + '.' });
   });
   Object.keys(state.maxDays).forEach(n => {
     if ((dayCount.get(n) || 0) > state.maxDays[n]) {
