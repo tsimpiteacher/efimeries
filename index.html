@@ -645,6 +645,12 @@
     </div>
 
     <div style="margin-top:18px;">
+      <div class="lbl" style="font-size:13px; font-weight:600; margin-bottom:8px;">Εφημερία μόνο σε 1η ή μόνο σε 2η βάρδια</div>
+      <p class="sub" style="margin-top:0;">Διάλεξε εκπαιδευτικό, αν θα κάνει εφημερία μόνο στην 1η ή μόνο στη 2η βάρδια, και τις ημέρες που ισχύει (όλες τσεκαρισμένες = κάθε μέρα). Δεν τοποθετείται ποτέ αυτόματα στην άλλη βάρδια· μετράει κανονικά στην ίση κατανομή. Ισχύει στην επόμενη «Νέα τοποθέτηση».</p>
+      <div id="shiftOnlyList"></div>
+    </div>
+
+    <div style="margin-top:18px;">
       <div class="lbl" style="font-size:13px; font-weight:600; margin-bottom:8px;">Μέγιστος αριθμός ημερών εφημερίας ανά εκπαιδευτικό</div>
       <p class="sub" style="margin-top:0;">Διάλεξε εκπαιδευτικό και πόσες ημέρες της εβδομάδας το πολύ θα κάνει εφημερία (π.χ. 2). Η εφαρμογή δεν τον βάζει σε περισσότερες ημέρες, εκτός αν δεν υπάρχουν αρκετοί άλλοι διαθέσιμοι — τότε εμφανίζεται προειδοποίηση. Ισχύει στην επόμενη «Νέα τοποθέτηση».</p>
       <div id="maxDaysList"></div>
@@ -841,6 +847,8 @@ function parseWorkbook(XLSXref, wb) {
     const nameV = val(r, nameCol);
     if (isBlank(nameV)) continue;
     const name = String(nameV).trim();
+    /* Το «Υπόμνημα» (και ό,τι ακολουθεί κάτω του) δεν είναι εκπαιδευτικοί. */
+    if (/^ΥΠΟΜΝΗΜΑ/.test(capsNoTonos(name).replace(/\s+/g, ' ').trim())) break;
     /* Γραμμές συνόλων του αρχείου της εφαρμογής ΓΡ (ΓΡ ανά ώρα, Παρόντες χωρίς μάθημα, ΓΡ ανά ημέρα) δεν είναι εκπαιδευτικοί. */
     if (/^(ΓΡ ΑΝΑ|ΠΑΡΟΝΤΕΣ|ΣΥΝΟΛ)/.test(capsNoTonos(name).replace(/\s+/g, ' ').trim())) continue;
     const specialty = isBlank(val(r, specCol)) ? '' : String(val(r, specCol)).trim();
@@ -975,6 +983,7 @@ function assignDay(model, dayName, opts) {
   const daysUsed = opts.daysUsed || new Map();        // name -> days already on duty (other days)
   const overDayCap = (n) => maxDays[n] != null && (daysUsed.get(n) || 0) >= maxDays[n];
   const combatSet = new Set(opts.combatNames || []);   // «μάχιμοι»: μόνο ισόγειο ή 3ος όροφος
+  const shiftOnly = opts.shiftOnly || {};              // name -> {shift, days}
   const base = model.teachers.filter(t => !isExcluded(t.name, exclusionList) && !dayOff.has(t.name) && (includeEAE || !isEAE(t.specialty)));
 
   const localCounts = new Map();
@@ -1010,6 +1019,7 @@ function assignDay(model, dayName, opts) {
       const room = rec && rec[roomKey];
       if (!room) return;
       if (excludeUsed && excludeUsed.has(t.name)) return;
+      if (shiftBlocked(shiftOnly, t.name, dayName, roomKey === 'p1Room' ? 'A' : 'B')) return;
       roomByName.set(t.name, room);
     });
 
@@ -1282,6 +1292,7 @@ const state = {
   avoidDoubleShift: true,
   exclusions: DEFAULT_EXCLUSIONS.slice(),
   maxDays: {},           // teacher name -> max number of duty days this week
+  shiftOnly: {},         // name -> {shift:'A'|'B', days:[...]}: εφημερία μόνο σε 1η ή 2η βάρδια (days κενό = όλες οι ημέρες)
   combat: [],            // «μάχιμοι»: όταν έχουν εφημερία μπαίνουν μόνο ισόγειο ή 3ο όροφο
   lightLoad: [],         // teacher names who should get fewer duties if possible
   grLight: true,         // όσοι έχουν επιβάρυνση ΓΡ (2+) μετράνε σαν «λιγότερες εφημερίες»
@@ -1386,6 +1397,82 @@ function renderCombat() {
     autoRegen('Ο/Η ' + name + ' δεν είναι πια στους μάχιμους');
   }));
 }
+
+/* ---------- εφημερία μόνο σε 1η ή 2η βάρδια ---------- */
+
+function cleanShiftOnly(o) {
+  const out = {};
+  if (o && typeof o === 'object') Object.keys(o).forEach(n => {
+    const v = o[n];
+    if (v === 'A' || v === 'B') out[n] = { shift: v, days: [] };   // παλιά μορφή: όλες οι ημέρες
+    else if (v && (v.shift === 'A' || v.shift === 'B')) out[n] = { shift: v.shift, days: Array.isArray(v.days) ? v.days.filter(d => typeof d === 'string') : [] };
+  });
+  return out;
+}
+/* true αν ο κανόνας «μόνο 1η/2η βάρδια» δεν επιτρέπει στον/στην name τη βάρδια shift ('A'|'B') την ημέρα day. */
+function shiftBlocked(map, name, day, shift) {
+  const r = map && map[name];
+  if (!r) return false;
+  const rule = typeof r === 'string' ? { shift: r, days: [] } : r;
+  if (rule.days && rule.days.length && rule.days.indexOf(day) === -1) return false;
+  return rule.shift !== shift;
+}
+
+function renderShiftOnly() {
+  const host = $('shiftOnlyList');
+  if (!host) return;
+  if (!state.model) { host.innerHTML = ''; return; }
+  const names = state.model.teachers.map(t => t.name).sort((a, b) => a.localeCompare(b, 'el'));
+  const days = state.model.days;
+  const sel = 'font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink);';
+  const rows = Object.keys(state.shiftOnly).sort((a, b) => a.localeCompare(b, 'el')).map(n => {
+    const r = state.shiftOnly[n];
+    const all = !r.days.length;
+    const boxes = days.map(d =>
+      '<label style="display:inline-flex; align-items:center; gap:3px; font-size:12px; white-space:nowrap;">' +
+      '<input type="checkbox" class="so-day" data-name="' + escapeAttr(n) + '" data-day="' + escapeAttr(d) + '"' + (all || r.days.indexOf(d) !== -1 ? ' checked' : '') + '>' +
+      escapeAttr(d.slice(0, 3)) + '</label>').join('');
+    return '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid var(--line);">' +
+      '<span style="flex:1; min-width:140px; font-size:13px;">' + escapeAttr(n) + '</span>' +
+      '<select class="so-val" data-name="' + escapeAttr(n) + '" style="' + sel + '">' +
+      '<option value="A"' + (r.shift === 'A' ? ' selected' : '') + '>Μόνο 1η βάρδια</option>' +
+      '<option value="B"' + (r.shift === 'B' ? ' selected' : '') + '>Μόνο 2η βάρδια</option></select>' +
+      '<span style="display:inline-flex; gap:8px; flex-wrap:wrap;" title="Ημέρες που ισχύει ο περιορισμός">' + boxes + '</span>' +
+      '<button type="button" class="so-remove" data-name="' + escapeAttr(n) + '" aria-label="Αφαίρεση" style="background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;">×</button></div>';
+  }).join('');
+  const opts = names.filter(n => !state.shiftOnly[n])
+    .map(n => '<option value="' + escapeAttr(n) + '">' + escapeAttr(n) + '</option>').join('');
+  host.innerHTML = (rows || '<div style="color:var(--ink-muted); font-size:13px; padding:4px 0;">Κανένας περιορισμός</div>') +
+    '<select id="soAdd" style="' + sel + ' max-width:260px; margin-top:6px;"><option value="">+ Βάρδια για…</option>' + opts + '</select>';
+  const desc = n => { const r = state.shiftOnly[n]; return (r.shift === 'A' ? '1η' : '2η') + ' βάρδια' + (r.days.length ? ' (' + r.days.join(', ') + ')' : ''); };
+  $('soAdd').addEventListener('change', e => {
+    const name = e.target.value;
+    if (!name) return;
+    state.shiftOnly[name] = { shift: 'A', days: [] };
+    renderShiftOnly(); renderStats();
+    autoRegen('Ο/Η ' + name + ' θα κάνει εφημερία μόνο στην ' + desc(name));
+  });
+  host.querySelectorAll('.so-val').forEach(el => el.addEventListener('change', e => {
+    const n = e.target.dataset.name;
+    state.shiftOnly[n].shift = e.target.value;
+    renderStats();
+    autoRegen('Ο/Η ' + n + ' θα κάνει εφημερία μόνο στην ' + desc(n));
+  }));
+  host.querySelectorAll('.so-day').forEach(el => el.addEventListener('change', e => {
+    const n = e.target.dataset.name;
+    const checked = Array.from(host.querySelectorAll('.so-day')).filter(c => c.dataset.name === n && c.checked).map(c => c.dataset.day);
+    if (!checked.length) { e.target.checked = true; toastOrStatus('Διάλεξε τουλάχιστον μία ημέρα — ή πάτα × για να αφαιρεθεί ο περιορισμός.'); return; }
+    state.shiftOnly[n].days = checked.length === days.length ? [] : checked;
+    renderStats();
+    autoRegen('Ο/Η ' + n + ' θα κάνει εφημερία μόνο στην ' + desc(n));
+  }));
+  host.querySelectorAll('.so-remove').forEach(btn => btn.addEventListener('click', e => {
+    delete state.shiftOnly[e.currentTarget.dataset.name];
+    renderShiftOnly(); renderStats();
+    autoRegen('Αφαιρέθηκε ο περιορισμός βάρδιας');
+  }));
+}
+function toastOrStatus(msg) { try { setStatus(msg); } catch (e) { /* αγνόησε */ } }
 
 /* ---------- max duty days per teacher ---------- */
 
@@ -1682,6 +1769,7 @@ function revealMainUI() {
   renderLightLoad();
   renderCombat();
   renderMaxDays();
+  renderShiftOnly();
   renderResults();
 }
 
@@ -1711,6 +1799,7 @@ function buildSessionPayload() {
     dayExclusionsWeek: state.dayExclusionsWeek || '',
     lightLoad: state.lightLoad,
     combat: state.combat,
+    shiftOnly: state.shiftOnly,
     maxDays: state.maxDays,
     positions: state.positions,
     dayTimes: state.dayTimes,
@@ -1736,6 +1825,7 @@ function applySessionPayload(data) {
   state.exclusions = Array.isArray(data.exclusions) ? data.exclusions : DEFAULT_EXCLUSIONS.slice();
   state.lightLoad = Array.isArray(data.lightLoad) ? data.lightLoad : [];
   state.combat = Array.isArray(data.combat) ? data.combat : [];
+  state.shiftOnly = cleanShiftOnly(data.shiftOnly);
   state.maxDays = (data.maxDays && typeof data.maxDays === 'object') ? data.maxDays : {};
   state.dayExclusions = (data.dayExclusions && typeof data.dayExclusions === 'object') ? data.dayExclusions : {};
   state.dayExclusionsWeek = typeof data.dayExclusionsWeek === 'string' ? data.dayExclusionsWeek : '';
@@ -1839,6 +1929,7 @@ function runAssignment(dayName, priorCounts, daysUsed, forced) {
     dayExcludedNames: state.dayExclusions[dayName] || [],
     lightLoadNames: effectiveLight(),
     combatNames: state.combat,
+    shiftOnly: state.shiftOnly,
     maxDays: state.maxDays,
     daysUsed: daysUsed !== undefined ? daysUsed : computeDaysUsed(dayName),
     includeEAE: state.includeEAE,
@@ -1879,6 +1970,7 @@ function eligibleNamesFor(dayName, roomKey) {
   const off = new Set(state.dayExclusions[dayName] || []);
   return state.model.teachers
     .filter(t => !isExcluded(t.name, state.exclusions) && !off.has(t.name) && (state.includeEAE || !isEAE(t.specialty)) && t.days[dayName] && t.days[dayName][roomKey])
+    .filter(t => !shiftBlocked(state.shiftOnly, t.name, dayName, roomKey === 'p1Room' ? 'A' : 'B'))
     .map(t => t.name);
 }
 
@@ -2000,6 +2092,9 @@ function computeStats() {
           if (counts.has(teacher.name)) counts.set(teacher.name, counts.get(teacher.name) + 1);
           if (state.combat.indexOf(teacher.name) !== -1 && (i === 1 || i === 3)) {
             issues.push({ level: 'warn', text: 'Ο/Η «' + teacher.name + '» είναι στους «μάχιμους» (μόνο ισόγειο ή 3ος όροφος) αλλά τοποθετήθηκε στη θέση «' + p.label + '» (' + where(dayName, shift) + ').' });
+          }
+          if (shiftBlocked(state.shiftOnly, teacher.name, dayName, shift)) {
+            issues.push({ level: 'warn', text: 'Ο/Η «' + teacher.name + '» έχει οριστεί μόνο για ' + (state.shiftOnly[teacher.name].shift === 'A' ? '1η' : '2η') + ' βάρδια (' + dayName + ') αλλά τοποθετήθηκε στην ' + (shift === 'A' ? '1η' : '2η') + ' (' + where(dayName, shift) + ').' });
           }
           if ((state.dayExclusions[dayName] || []).indexOf(teacher.name) !== -1) {
             issues.push({ level: 'error', text: 'Ο/Η «' + teacher.name + '» έχει εξαιρεθεί για την ημέρα ' + dayName + ' αλλά έχει τοποθετηθεί (' + where(dayName, shift, p.label) + ').' });
@@ -2980,7 +3075,7 @@ $('setImportInput').addEventListener('change', ev => {
     try {
       const data = JSON.parse(reader.result);
       const st = data && data.settings && typeof data.settings === 'object' ? data.settings
-        : (data && typeof data === 'object' && (Array.isArray(data.exclusions) || data.dayExclusions || data.combat || data.lightLoad) ? data : null);
+        : (data && typeof data === 'object' && (Array.isArray(data.exclusions) || data.dayExclusions || data.combat || data.shiftOnly || data.lightLoad) ? data : null);
       if (!st) throw new Error('Το αρχείο δεν περιέχει περιορισμούς εφημεριών.');
       applySettings(st);
       refreshSettingsUI();
@@ -3083,6 +3178,7 @@ function settingsSnapshot() {
     exclusions: state.exclusions,
     maxDays: state.maxDays,
     combat: state.combat,
+    shiftOnly: state.shiftOnly,
     lightLoad: state.lightLoad,
     grLight: state.grLight,
     dayExclusions: state.dayExclusions,
@@ -3104,6 +3200,7 @@ function applySettings(d) {
   state.autoAvg = false; // ο κανόνας ιστορικού (μέσος όρος εβδομάδων) έχει αφαιρεθεί
   if (strArr(d.exclusions)) state.exclusions = strArr(d.exclusions);
   if (strArr(d.combat)) state.combat = strArr(d.combat);
+  if (d.shiftOnly && typeof d.shiftOnly === 'object') state.shiftOnly = cleanShiftOnly(d.shiftOnly);
   if (strArr(d.lightLoad)) state.lightLoad = strArr(d.lightLoad);
   if (typeof d.grLight === 'boolean') state.grLight = d.grLight;
   if (d.maxDays && typeof d.maxDays === 'object') {
@@ -3168,6 +3265,7 @@ function renderPersistInfo() {
     ['Μάχιμοι', state.combat.length],
     ['Λιγότερες εφημερίες', state.lightLoad.length],
     ['Όρια ημερών', Object.keys(state.maxDays).length],
+    ['Μόνο 1η/2η βάρδια', Object.keys(state.shiftOnly).length],
     ['Εξαιρέσεις ημέρας', dx],
   ];
   el.innerHTML = '<div class="ok">✓ Αποθηκευμένα: ' + parts.map(p => p[0] + ' ' + p[1]).join(' · ') +
@@ -3243,6 +3341,7 @@ function resetEverything(alsoHistory) {
   state.exclusions = DEFAULT_EXCLUSIONS.slice();
   state.maxDays = {};
   state.combat = [];
+  state.shiftOnly = {};
   state.lightLoad = [];
   state.dayExclusions = {};
   state.dayExclusionsWeek = '';
