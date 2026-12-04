@@ -857,6 +857,7 @@ function parseWorkbook(XLSXref, wb) {
       const v1 = d.p1Col != null ? val(r, d.p1Col) : undefined;
       const v6 = d.p6Col != null ? val(r, d.p6Col) : undefined;
       rec.days[d.name] = {
+        any: (function () { for (let c = d.startCol; c <= d.endCol; c++) if (!isFreeCell(val(r, c))) return true; return false; })(),
         p1: !isFreeCell(v1), p1Room: isFreeCell(v1) ? '' : String(v1).trim(),
         p6: !isFreeCell(v6), p6Room: isFreeCell(v6) ? '' : String(v6).trim(),
       };
@@ -2308,7 +2309,16 @@ function renderShiftCol(dayName, shift, time, a) {
     refreshDayMarks(d);
     renderStats();
   }));
-  col.querySelectorAll('.pos-row input[type="text"]').forEach(el => el.addEventListener('blur', () => refreshDayMarks(el.dataset.day)));
+  col.querySelectorAll('.pos-row input[type="text"]').forEach(el => {
+    el.addEventListener('focus', () => { el.dataset.before = el.value; });
+    el.addEventListener('change', () => {
+      const before = (el.dataset.before || '').split(/[–,\/]/).map(x => x.trim()).filter(Boolean);
+      const now = el.value.split(/[–,\/]/).map(x => x.trim()).filter(Boolean);
+      showManualWarn(manualPlacementWarnings(el.dataset.day, el.dataset.shift, now.filter(n => before.indexOf(n) === -1)));
+      el.dataset.before = el.value;
+    });
+    el.addEventListener('blur', () => refreshDayMarks(el.dataset.day));
+  });
   col.querySelectorAll('select.gap-add').forEach(sel => sel.addEventListener('change', e => {
     const d = sel.dataset.day, s2 = sel.dataset.shift, pos = +sel.dataset.pos;
     const name = sel.value;
@@ -2322,9 +2332,47 @@ function renderShiftCol(dayName, shift, time, a) {
     inp.value = cur.join(' – ');
     refreshDayMarks(d);
     renderStats();
+    showManualWarn(manualPlacementWarnings(d, s2, [name]));
   }));
 
   return col;
+}
+
+
+/* Προειδοποίηση τη στιγμή που μπαίνει κάποιος χειροκίνητα σε θέση: λείπει εκείνη τη μέρα, δεν έχει μάθημα
+   εκείνη τη μέρα ή την ώρα της βάρδιας, είναι στις εξαιρέσεις ή στον κανόνα «μόνο 1η/2η βάρδια». */
+function manualPlacementWarnings(day, shift, names) {
+  const out = [];
+  const hour = shift === 'A' ? '1η' : '6η', key = shift === 'A' ? 'p1' : 'p6';
+  names.forEach(n => {
+    const t = findTeacher(n);
+    if (!t) return;
+    const rec = t.days && t.days[day];
+    if ((state.dayExclusions[day] || []).indexOf(t.name) !== -1) out.push('«' + t.name + '» λείπει / έχει εξαίρεση την ' + day + '.');
+    else if (isExcluded(t.name, state.exclusions)) out.push('«' + t.name + '» είναι στις μόνιμες εξαιρέσεις.');
+    if (!rec || (rec.any === false && !rec.p1 && !rec.p6)) out.push('«' + t.name + '» δεν έχει μάθημα την ' + day + '.');
+    else if (!rec[key]) out.push('«' + t.name + '» δεν έχει μάθημα ' + hour + ' ώρα την ' + day + '.');
+    if (shiftBlocked(state.shiftOnly, t.name, day, shift)) out.push('«' + t.name + '» έχει οριστεί μόνο για ' + (state.shiftOnly[t.name].shift === 'A' ? '1η' : '2η') + ' βάρδια.');
+  });
+  return out;
+}
+let manualWarnTimer = null;
+function showManualWarn(msgs) {
+  if (!msgs.length) return;
+  let el = document.getElementById('manualWarn');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'manualWarn';
+    el.setAttribute('role', 'alert');
+    el.style.cssText = 'position:fixed; left:50%; bottom:110px; transform:translateX(-50%); z-index:9999; max-width:min(560px,92vw); background:#fff4e0; color:#6b3d00; border:1px solid #e0a040; border-radius:10px; padding:10px 14px; font-size:13px; box-shadow:0 6px 20px rgba(0,0,0,.18); cursor:pointer;';
+    el.addEventListener('click', () => { el.hidden = true; });
+    document.body.appendChild(el);
+  }
+  el.innerHTML = '⚠ ' + msgs.map(escapeAttr).join('<br>⚠ ');
+  el.hidden = false;
+  clearTimeout(manualWarnTimer);
+  manualWarnTimer = setTimeout(() => { el.hidden = true; }, 7000);
+  try { setStatus('⚠ ' + msgs.join(' ')); } catch (e) { /* αγνόησε */ }
 }
 
 /* Σημάνσεις ημέρας: κόκκινο όνομα όταν εφημερεύει >1 φορά την ίδια μέρα + dropdown για κενές θέσεις */
