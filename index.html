@@ -1490,6 +1490,12 @@ function shiftOnlyNoLessonDays(name) {
   const key = r.shift === 'A' ? 'p1' : 'p6';
   return (r.days.length ? r.days : state.model.days).filter(d => state.model.days.indexOf(d) !== -1 && !(t.days[d] && t.days[d][key]));
 }
+function shiftOnlyTag(name) {
+  const r = state.shiftOnly[name];
+  if (!r) return '';
+  const d = r.days.length ? ': ' + r.days.map(x => x.slice(0, 3)).join(', ') : '';
+  return ' <span style="font-size:11px;color:var(--ink-muted);">(μόνο ' + (r.shift === 'A' ? '1η' : '2η') + ' βάρδια' + escapeAttr(d) + ')</span>';
+}
 function toastOrStatus(msg) { try { setStatus(msg); } catch (e) { /* αγνόησε */ } }
 
 /* ---------- max duty days per teacher ---------- */
@@ -2211,7 +2217,7 @@ function renderStats() {
     $('statsTableBody').innerHTML = totals.map(([name, weekCount, total]) => {
       const t = state.model.teachers.find(x => x.name === name);
       const pct = Math.round((total / max) * 100);
-      return '<tr><td>' + escapeAttr(name) + (state.lightLoad.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(λιγότερες)</span>' : grExtraNames().indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(επιβάρυνση ΓΡ)</span>' : '') + (state.combat.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(μάχιμος)</span>' : '') + (state.maxDays[name] != null ? ' <span style="font-size:11px;color:var(--ink-muted);">(έως ' + state.maxDays[name] + ' ημ.)</span>' : '') + '</td><td>' + escapeAttr(t ? t.specialty : '') + '</td>' +
+      return '<tr><td>' + escapeAttr(name) + (state.lightLoad.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(λιγότερες)</span>' : grExtraNames().indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(επιβάρυνση ΓΡ)</span>' : '') + (state.combat.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(μάχιμος)</span>' : '') + shiftOnlyTag(name) + (state.maxDays[name] != null ? ' <span style="font-size:11px;color:var(--ink-muted);">(έως ' + state.maxDays[name] + ' ημ.)</span>' : '') + '</td><td>' + escapeAttr(t ? t.specialty : '') + '</td>' +
         '<td class="stat-count' + (weekCount === 0 ? ' stat-zero' : '') + '">' + weekCount + '</td>' +
         '<td class="stat-count' + (total === 0 ? ' stat-zero' : '') + '">' + total + '</td>' +
         '<td><div class="stat-bar"><div class="stat-bar-fill" style="width:' + pct + '%"></div></div></td></tr>';
@@ -2222,7 +2228,7 @@ function renderStats() {
     $('statsTableBody').innerHTML = rows.map(([name, count]) => {
       const t = state.model.teachers.find(x => x.name === name);
       const pct = Math.round((count / max) * 100);
-      return '<tr><td>' + escapeAttr(name) + (state.lightLoad.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(λιγότερες)</span>' : grExtraNames().indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(επιβάρυνση ΓΡ)</span>' : '') + (state.combat.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(μάχιμος)</span>' : '') + (state.maxDays[name] != null ? ' <span style="font-size:11px;color:var(--ink-muted);">(έως ' + state.maxDays[name] + ' ημ.)</span>' : '') + '</td><td>' + escapeAttr(t ? t.specialty : '') + '</td>' +
+      return '<tr><td>' + escapeAttr(name) + (state.lightLoad.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(λιγότερες)</span>' : grExtraNames().indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(επιβάρυνση ΓΡ)</span>' : '') + (state.combat.indexOf(name) !== -1 ? ' <span style="font-size:11px;color:var(--ink-muted);">(μάχιμος)</span>' : '') + shiftOnlyTag(name) + (state.maxDays[name] != null ? ' <span style="font-size:11px;color:var(--ink-muted);">(έως ' + state.maxDays[name] + ' ημ.)</span>' : '') + '</td><td>' + escapeAttr(t ? t.specialty : '') + '</td>' +
         '<td class="stat-count' + (count === 0 ? ' stat-zero' : '') + '">' + count + '</td>' +
         '<td><div class="stat-bar"><div class="stat-bar-fill" style="width:' + pct + '%"></div></div></td></tr>';
     }).join('');
