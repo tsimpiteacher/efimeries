@@ -828,13 +828,15 @@ function parseWorkbook(XLSXref, wb) {
   days.forEach((d, i) => {
     const endCol = (i + 1 < days.length) ? days[i + 1].startCol - 1 : range.e.c;
     let p1Col = null, p6Col = null;
+    const pc = {};
     for (let c = d.startCol; c <= endCol; c++) {
       const pv = val(periodRow, c);
       const n = (typeof pv === 'number') ? pv : parseInt(pv, 10);
       if (n === 1 && p1Col === null) p1Col = c;
       if (n === 6 && p6Col === null) p6Col = c;
+      if (n >= 1 && n <= 9 && pc[n] == null) pc[n] = c;
     }
-    d.endCol = endCol; d.p1Col = p1Col; d.p6Col = p6Col;
+    d.endCol = endCol; d.p1Col = p1Col; d.p6Col = p6Col; d.pc = pc;
   });
   /* Μια «ημέρα» χωρίς καμία στήλη ώρας 1 ή 6 (π.χ. το μπλοκ στατιστικών του αρχείου ΓΡ) δεν είναι ημέρα. */
   {
@@ -843,7 +845,9 @@ function parseWorkbook(XLSXref, wb) {
   }
 
   const teachers = [];
-  for (let r = periodRow + 1; r <= range.e.r; r++) {
+  let r;
+  const altRoom = (d, hours) => { for (const h of hours) { const c = d.pc && d.pc[h]; if (c == null) continue; const v = val(r, c); if (!isFreeCell(v)) return String(v).trim(); } return ''; };
+  for (r = periodRow + 1; r <= range.e.r; r++) {
     const nameV = val(r, nameCol);
     if (isBlank(nameV)) continue;
     const name = String(nameV).trim();
@@ -857,6 +861,10 @@ function parseWorkbook(XLSXref, wb) {
       const v1 = d.p1Col != null ? val(r, d.p1Col) : undefined;
       const v6 = d.p6Col != null ? val(r, d.p6Col) : undefined;
       rec.days[d.name] = {
+        /* «Στο σχολείο στη βάρδια χωρίς μάθημα 1η/6η»: 1η βάρδια → μάθημα 2η ή 3η ώρα · 2η βάρδια → μάθημα 5η ή 7η ώρα.
+           Χρησιμοποιούνται μόνο αν χρειάζεται για ισοκατανομή. */
+        aAltRoom: isFreeCell(v1) ? altRoom(d, [2, 3]) : '',
+        bAltRoom: isFreeCell(v6) ? altRoom(d, [5, 7]) : '',
         any: (function () { for (let c = d.startCol; c <= d.endCol; c++) if (!isFreeCell(val(r, c))) return true; return false; })(),
         p1: !isFreeCell(v1), p1Room: isFreeCell(v1) ? '' : String(v1).trim(),
         p6: !isFreeCell(v6), p6Room: isFreeCell(v6) ? '' : String(v6).trim(),
@@ -1014,15 +1022,17 @@ function assignDay(model, dayName, opts) {
   function buildShift(roomKey, needGround, need2, need3, needExtra, excludeUsed, forced) {
     // Βήματα 1+2: όποιος έχει μάθημα εκείνη την ώρα (όποια κι αν είναι η
     // αίθουσα), εκτός από όποιον έκανε ήδη εφημερία στην άλλη βάρδια σήμερα.
-    const roomByName = new Map();
+    const roomByName = new Map(), altByName = new Map();
+    const altKey = roomKey === 'p1Room' ? 'aAltRoom' : 'bAltRoom';
     base.forEach(t => {
       const rec = t.days[dayName];
-      const room = rec && rec[roomKey];
-      if (!room) return;
+      if (!rec) return;
       if (excludeUsed && excludeUsed.has(t.name)) return;
       if (shiftBlocked(shiftOnly, t.name, dayName, roomKey === 'p1Room' ? 'A' : 'B')) return;
-      roomByName.set(t.name, room);
+      if (rec[roomKey]) roomByName.set(t.name, rec[roomKey]);
+      else if (rec[altKey]) altByName.set(t.name, rec[altKey]);
     });
+    // Όσοι μπαίνουν από τη 2η ομάδα (στο σχολείο χωρίς μάθημα 1η/6η) μόνο αν περισσεύουν θέσεις.
 
     const needTotal = needGround + need2 + need3 + needExtra;
     const orderedNames = orderByLoad(Array.from(roomByName.keys()), localCounts, weightOf);
@@ -1040,10 +1050,14 @@ function assignDay(model, dayName, opts) {
     };
     // Όριο ημερών ανά εκπαιδευτικό: πρώτα όσοι δεν το έχουν συμπληρώσει· μόνο αν
     // δεν επαρκούν για τις θέσεις, συμπληρώνονται (με τη σειρά φόρτου) και οι υπόλοιποι.
-    if (forced) forced.forEach(n => { if (roomByName.has(n)) tryTake(n); });
+    if (forced) forced.forEach(n => { if (roomByName.has(n) || altByName.has(n)) tryTake(n); });
     orderedNames.filter(n => !overDayCap(n)).forEach(tryTake);
+    const altOrdered = orderByLoad(Array.from(altByName.keys()), localCounts, weightOf);
+    altOrdered.filter(n => !overDayCap(n)).forEach(tryTake);
     orderedNames.filter(overDayCap).forEach(tryTake);
+    altOrdered.filter(overDayCap).forEach(tryTake);
     selected.forEach(bump);
+    altByName.forEach((room, n) => { if (!roomByName.has(n)) roomByName.set(n, room); });
 
     // Βήμα 3: best-effort τοποθέτηση όσων ήδη επιλέχθηκαν, ανά αίθουσα.
     // Η ΑΝΑΠΛΗΡΩΣΗ (4η θέση) δεν έχει προτίμηση αίθουσας — γεμίζει μόνο από
@@ -1078,8 +1092,8 @@ function assignDay(model, dayName, opts) {
 
     return {
       slotsGround, slots2, slots3, slotsExtra,
-      pool: orderedNames,
-      leftover: orderedNames.filter(n => !selectedSet.has(n)),
+      pool: orderedNames.concat(altOrdered),
+      leftover: orderedNames.concat(altOrdered).filter(n => !selectedSet.has(n)),
       usedNames: new Set(selected),
     };
   }
@@ -1488,7 +1502,8 @@ function shiftOnlyNoLessonDays(name) {
   const t = state.model.teachers.find(x => x.name === name);
   if (!t) return [];
   const key = r.shift === 'A' ? 'p1' : 'p6';
-  return (r.days.length ? r.days : state.model.days).filter(d => state.model.days.indexOf(d) !== -1 && !(t.days[d] && t.days[d][key]));
+  const alt = r.shift === 'A' ? 'aAltRoom' : 'bAltRoom';
+  return (r.days.length ? r.days : state.model.days).filter(d => state.model.days.indexOf(d) !== -1 && !(t.days[d] && (t.days[d][key] || t.days[d][alt])));
 }
 function shiftOnlyTag(name) {
   const r = state.shiftOnly[name];
@@ -1999,10 +2014,15 @@ function runAssignmentsForAllDays() {
    Μετά την πρώτη κατανομή, αλλάζει εκπαιδευτικούς μέσα στις ίδιες βάρδιες (πάντα σε όσους έχουν μάθημα εκείνη
    την ώρα και δεν είναι εξαιρεμένοι) ώστε όλοι να καταλήξουν με όσο γίνεται ίδιο αριθμό εφημεριών — π.χ. 4 ο καθένας
    όταν οι θέσεις της εβδομάδας είναι περίπου 4 × αριθμός εκπαιδευτικών. Δεν χρησιμοποιεί το ιστορικό προηγούμενων εβδομάδων. */
-function eligibleNamesFor(dayName, roomKey) {
+function eligibleNamesFor(dayName, roomKey, withAlt) {
   const off = new Set(state.dayExclusions[dayName] || []);
+  const altKey = roomKey === 'p1Room' ? 'aAltRoom' : 'bAltRoom';
+  const main = eligibleNamesFor0(dayName, roomKey, roomKey, off);
+  return withAlt ? main.concat(eligibleNamesFor0(dayName, roomKey, altKey, off).filter(n => main.indexOf(n) === -1)) : main;
+}
+function eligibleNamesFor0(dayName, roomKey, key, off) {
   return state.model.teachers
-    .filter(t => !isExcluded(t.name, state.exclusions) && !off.has(t.name) && (state.includeEAE || !isEAE(t.specialty)) && t.days[dayName] && t.days[dayName][roomKey])
+    .filter(t => !isExcluded(t.name, state.exclusions) && !off.has(t.name) && (state.includeEAE || !isEAE(t.specialty)) && t.days[dayName] && t.days[dayName][key])
     .filter(t => !shiftBlocked(state.shiftOnly, t.name, dayName, roomKey === 'p1Room' ? 'A' : 'B'))
     .map(t => t.name);
 }
@@ -2077,9 +2097,14 @@ function balanceWeek() {
     }
     return false;
   }
-  let guard = 0;
-  while (guard++ < 600 && improve()) { /* συνεχίζει όσο μειώνεται η ανισότητα */ }
-  if (guard <= 1) return;
+  let guard = 0, changedAny = false;
+  while (guard++ < 600 && improve()) { changedAny = true; /* συνεχίζει όσο μειώνεται η ανισότητα */ }
+  // 2ο πέρασμα: αν δεν έφτασε η ισοκατανομή, μπαίνουν και όσοι είναι στο σχολείο στη βάρδια χωρίς μάθημα 1η/6η
+  // (πρώτα πάντα οι κανονικοί — είναι πρώτοι στη σειρά επιλογής).
+  dnames.forEach(d => { elig[d] = { A: new Set(eligibleNamesFor(d, 'p1Room', true)), B: new Set(eligibleNamesFor(d, 'p6Room', true)) }; });
+  let guard2 = 0;
+  while (guard2++ < 600 && improve()) { changedAny = true; }
+  if (!changedAny) return;
   dnames.forEach(d => runAssignment(d, undefined, undefined, { A: sel[d].A, B: sel[d].B }));
 }
 
@@ -2139,7 +2164,7 @@ function computeStats() {
             issues.push({ level: 'warn', text: 'Ο/Η «' + teacher.name + '» έχει ΕΑΕ ειδικότητα αλλά η συμπερίληψη ΕΑΕ είναι απενεργοποιημένη (' + where(dayName, shift, p.label) + ').' });
           }
           const elig = teacher.days[dayName];
-          const ok = shift === 'A' ? !!(elig && elig.p1) : !!(elig && elig.p6);
+          const ok = shift === 'A' ? !!(elig && (elig.p1 || elig.aAltRoom)) : !!(elig && (elig.p6 || elig.bAltRoom));
           if (!ok) {
             issues.push({ level: 'error', text: 'Ο/Η «' + teacher.name + '» δεν έχει μάθημα ' + (shift === 'A' ? '1η' : '6η') + ' ώρα ' + dayName + ' — πιθανώς δεν βρίσκεται στο σχολείο (' + where(dayName, shift, p.label) + ').' });
           }
@@ -2357,7 +2382,7 @@ function manualPlacementWarnings(day, shift, names) {
     if ((state.dayExclusions[day] || []).indexOf(t.name) !== -1) out.push('«' + t.name + '» λείπει / έχει εξαίρεση την ' + day + '.');
     else if (isExcluded(t.name, state.exclusions)) out.push('«' + t.name + '» είναι στις μόνιμες εξαιρέσεις.');
     if (!rec || (rec.any === false && !rec.p1 && !rec.p6)) out.push('«' + t.name + '» δεν έχει μάθημα την ' + day + '.');
-    else if (!rec[key]) out.push('«' + t.name + '» δεν έχει μάθημα ' + hour + ' ώρα την ' + day + '.');
+    else if (!rec[key] && !rec[shift === 'A' ? 'aAltRoom' : 'bAltRoom']) out.push('«' + t.name + '» δεν έχει μάθημα ' + hour + ' ώρα την ' + day + ' ούτε είναι στο σχολείο στη βάρδια.');
     if (shiftBlocked(state.shiftOnly, t.name, day, shift)) out.push('«' + t.name + '» έχει οριστεί μόνο για ' + (state.shiftOnly[t.name].shift === 'A' ? '1η' : '2η') + ' βάρδια.');
   });
   return out;
@@ -2392,7 +2417,7 @@ function suggestionReasons(day, shift, pos, name) {
   const key = shift === 'A' ? 'p1' : 'p6';
   if ((state.dayExclusions[day] || []).indexOf(t.name) !== -1) out.push('λείπει');
   if (!rec || (rec.any === false && !rec.p1 && !rec.p6)) out.push('χωρίς μάθημα τη μέρα');
-  else if (!rec[key]) out.push('χωρίς μάθημα ' + (shift === 'A' ? '1η' : '6η') + ' ώρα');
+  else if (!rec[key]) out.push(rec[shift === 'A' ? 'aAltRoom' : 'bAltRoom'] ? 'χωρίς ' + (shift === 'A' ? '1η' : '6η') + ' ώρα, αλλά στο σχολείο' : 'χωρίς μάθημα ' + (shift === 'A' ? '1η' : '6η') + ' ώρα');
   if (shiftBlocked(state.shiftOnly, t.name, day, shift)) out.push('μόνο ' + (state.shiftOnly[t.name].shift === 'A' ? '1η' : '2η') + ' βάρδια');
   if (state.combat.indexOf(t.name) !== -1 && (pos === 1 || pos === 3)) out.push('μάχιμος');
   const a = state.assignments[day];
@@ -2585,7 +2610,7 @@ function ttWeek(t) { return t ? (t.from === 'sy' && t.sy && t.sy.baseAt ? t.sy.b
 // Κράτα τις εφημερίες των ημερών που ισχύουν ακόμα (όλοι μπορούν ακόμα στη βάρδιά τους)· ξαναβγάλε μόνο τις υπόλοιπες.
 function dayStillValid(dayName, a) {
   if (!a || !Array.isArray(a.slotsA) || !Array.isArray(a.slotsB)) return false;
-  const A1 = new Set(eligibleNamesFor(dayName, 'p1Room')), B6 = new Set(eligibleNamesFor(dayName, 'p6Room'));
+  const A1 = new Set(eligibleNamesFor(dayName, 'p1Room', true)), B6 = new Set(eligibleNamesFor(dayName, 'p6Room', true));
   return a.slotsA.flat().filter(Boolean).every(n => A1.has(n)) && a.slotsB.flat().filter(Boolean).every(n => B6.has(n));
 }
 function rebuildKeeping(old) {
@@ -2600,7 +2625,7 @@ function rebuildKeeping(old) {
   redo.forEach(d => {
     const o = old && old[d];
     if (!o || !Array.isArray(o.slotsA)) { runAssignment(d); return; }
-    const A1 = new Set(eligibleNamesFor(d, 'p1Room')), B6 = new Set(eligibleNamesFor(d, 'p6Room'));
+    const A1 = new Set(eligibleNamesFor(d, 'p1Room', true)), B6 = new Set(eligibleNamesFor(d, 'p6Room', true));
     const fa = o.slotsA.flat().filter(n => n && A1.has(n)), fb = o.slotsB.flat().filter(n => n && B6.has(n));
     runAssignment(d, undefined, undefined, { A: fa, B: fb });
     const was = new Set(o.slotsA.flat().concat(o.slotsB.flat()).filter(Boolean)), now = state.assignments[d];
