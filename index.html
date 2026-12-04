@@ -2292,7 +2292,7 @@ function renderShiftCol(dayName, shift, time, a) {
       '<select class="gap-add" hidden title="Συμπλήρωση κενής θέσης" aria-label="Συμπλήρωση κενής θέσης" data-day="' + escapeAttr(dayName) + '" data-shift="' + shift + '" data-pos="' + i + '"></select></div></div>';
   });
 
-  html += '<datalist id="' + listId + '">' + pool.map(n => '<option value="' + escapeAttr(n) + '">').join('') + '</datalist>';
+  html += '<datalist id="' + listId + '">' + pool.filter(n => !suggestionReasons(dayName, shift, -1, n).length).map(n => '<option value="' + escapeAttr(n) + '">').join('') + '</datalist>';
 
   if (pool.length < needed) {
     html += '<div class="short-warn">Διαθέσιμοι ' + pool.length + ' από ' + needed + ' θέσεις — κάποιες θέσεις θα μείνουν κενές ή χρειάζονται χειροκίνητη συμπλήρωση.</div>';
@@ -2381,6 +2381,34 @@ function showManualWarn(msgs) {
   try { setStatus('⚠ ' + msgs.join(' ')); } catch (e) { /* αγνόησε */ }
 }
 
+
+/* Λόγοι για τους οποίους ο/η name ΔΕΝ πρέπει να προταθεί για τη θέση pos της βάρδιας shift την ημέρα day
+   (ίδιοι κανόνες με την αυτόματη κατανομή). Κενός πίνακας = μπορεί κανονικά. */
+function suggestionReasons(day, shift, pos, name) {
+  const out = [];
+  const t = findTeacher(name);
+  if (!t) return out;
+  const rec = t.days && t.days[day];
+  const key = shift === 'A' ? 'p1' : 'p6';
+  if ((state.dayExclusions[day] || []).indexOf(t.name) !== -1) out.push('λείπει');
+  if (!rec || (rec.any === false && !rec.p1 && !rec.p6)) out.push('χωρίς μάθημα τη μέρα');
+  else if (!rec[key]) out.push('χωρίς μάθημα ' + (shift === 'A' ? '1η' : '6η') + ' ώρα');
+  if (shiftBlocked(state.shiftOnly, t.name, day, shift)) out.push('μόνο ' + (state.shiftOnly[t.name].shift === 'A' ? '1η' : '2η') + ' βάρδια');
+  if (state.combat.indexOf(t.name) !== -1 && (pos === 1 || pos === 3)) out.push('μάχιμος');
+  const a = state.assignments[day];
+  if (state.avoidDoubleShift && a) {
+    const other = (shift === 'A' ? a.slotsB : a.slotsA) || [];
+    if (other.some(l => (l || []).indexOf(t.name) !== -1)) out.push('έχει ήδη την άλλη βάρδια');
+  }
+  const mx = state.maxDays[t.name];
+  if (mx != null && state.model) {
+    const on = state.model.days.filter(d => d !== day && state.assignments[d] &&
+      ['slotsA', 'slotsB'].some(k => (state.assignments[d][k] || []).some(l => (l || []).indexOf(t.name) !== -1))).length;
+    if (on >= mx) out.push('έφτασε το όριο ' + mx + ' ημερών');
+  }
+  return out;
+}
+
 /* Σημάνσεις ημέρας: κόκκινο όνομα όταν εφημερεύει >1 φορά την ίδια μέρα + dropdown για κενές θέσεις */
 function dayNameCounts(dayName) {
   const a = state.assignments[dayName], cnt = {};
@@ -2427,15 +2455,20 @@ function refreshDayMarks(dayName) {
       const isEl = n => !isExcluded(n, state.exclusions) && (state.includeEAE || !isEAE((findTeacher(n) || {}).specialty));
       const rest = all.filter(n => names.indexOf(n) === -1 && isEl(n)); // οι εξαιρέσεις δεν εμφανίζονται
       const byLoad = (x, y) => (tot[x] || 0) - (tot[y] || 0) || x.localeCompare(y, 'el');
-      const g1 = rest.filter(n => pool.indexOf(n) !== -1 && !cnt[n] && isEl(n)).sort(byLoad);
-      const g2 = rest.filter(n => cnt[n]).sort(byLoad);
-      const g3 = rest.filter(n => !cnt[n] && g1.indexOf(n) === -1).sort(byLoad);
-      const opt = n => '<option value="' + escapeAttr(n) + '">' + escapeAttr(n) + ' · ' + (tot[n] || 0) + (cnt[n] ? ' (ήδη σήμερα)' : '') + '</option>';
+      // Όλοι οι περιορισμοί (άδειες, μάθημα στην ώρα, μόνο 1η/2η βάρδια, μάχιμοι, όριο ημερών, διπλή βάρδια)
+      // ισχύουν και εδώ: όποιος έχει περιορισμό πάει στην τελευταία ομάδα με τον λόγο δίπλα.
+      const why = {};
+      rest.forEach(n => { why[n] = suggestionReasons(dayName, shift, pos, n); });
+      const ok = n => !why[n].length;
+      const g1 = rest.filter(n => ok(n) && !cnt[n]).sort(byLoad);
+      const g2 = rest.filter(n => ok(n) && cnt[n]).sort(byLoad);
+      const g3 = rest.filter(n => !ok(n)).sort(byLoad);
+      const opt = n => '<option value="' + escapeAttr(n) + '">' + escapeAttr(n) + ' · ' + (tot[n] || 0) + (cnt[n] ? ' (ήδη σήμερα)' : '') + (why[n].length ? ' — ' + escapeAttr(why[n].join(', ')) : '') + '</option>';
       const grp = (label, arr) => arr.length ? '<optgroup label="' + label + '">' + arr.map(opt).join('') + '</optgroup>' : '';
       sel.innerHTML = '<option value="">＋</option>' +
         grp('Μπορούν να εφημερεύσουν — λιγότερες εφημερίες πρώτα', g1) +
         grp('Εφημερεύουν ήδη αυτή τη μέρα', g2) +
-        grp('Άλλοι (μάθημα εκείνη την ώρα)', g3);
+        grp('Με περιορισμό — μόνο αν χρειαστεί', g3);
       sel.title = 'Συμπλήρωση κενής θέσης (' + names.length + '/' + need + ')';
     }
   });
