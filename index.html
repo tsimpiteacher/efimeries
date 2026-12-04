@@ -1813,11 +1813,20 @@ function buildSessionPayload() {
   };
 }
 
+/* Παλιές αποθηκευμένες επεξεργασίες μπορεί να έχουν το «Υπόμνημα» (και ό,τι ακολουθεί) σαν εκπαιδευτικούς. */
+function isLegendName(n) { return /^ΥΠΟΜΝΗΜΑ/.test(capsNoTonos(String(n || '')).replace(/\s+/g, ' ').trim()); }
+function stripLegendRows(model) {
+  if (!model || !Array.isArray(model.teachers)) return model;
+  const i = model.teachers.findIndex(t => isLegendName(t && t.name));
+  if (i !== -1) model.teachers = model.teachers.slice(0, i);
+  return model;
+}
+
 function applySessionPayload(data) {
   if (!data || typeof data !== 'object' || data.type !== SESSION_FILE_TYPE || !data.model) {
     throw new Error('Το αρχείο δεν έχει την αναμενόμενη μορφή αποθηκευμένης επεξεργασίας.');
   }
-  state.model = data.model;
+  state.model = stripLegendRows(data.model);
   state.school = data.school || '';
   state.dateLabel = data.dateLabel || '';
   state.includeEAE = !!data.includeEAE;
@@ -2396,7 +2405,7 @@ function handleFile(file, shared) {
       if (shared) ttMarkUsed(shared.at); else ttShare(data, file.name);
       state.syInfo = shared && shared.from === 'sy' && shared.sy && Array.isArray(shared.sy.dayNames) && shared.sy.dayNames.length
         ? { dayNames: shared.sy.dayNames, absent: shared.sy.absent || {}, moved: shared.sy.moved || 0, holes: shared.sy.holes || 0 } : null;
-      state.model = model;
+      state.model = stripLegendRows(model);
       state.school = model.school || state.school;
       state.dateLabel = model.dateLabel || state.dateLabel;
       $('schoolInput').value = state.school;
