@@ -611,6 +611,10 @@
       <div class="switch on" id="dblSwitch" role="switch" aria-checked="true" tabindex="0"><div class="knob"></div></div>
       <div class="switch-copy"><b>Αποφυγή διπλής εφημερίας ίδιας ημέρας</b><span>Όποιος τοποθετηθεί στην Α΄ βάρδια μιας ημέρας, δεν προτείνεται ξανά αυτόματα για τη Β΄ βάρδια της ίδιας ημέρας.</span></div>
     </div>
+    <div class="switch-row">
+      <div class="switch on" id="capSwitch" role="switch" aria-checked="true" tabindex="0"><div class="knob"></div></div>
+      <div class="switch-copy"><b>Κανείς πάνω από <input type="number" id="capInput" min="1" max="9" value="4" style="width:3.2em;font:inherit;padding:1px 4px"> εφημερίες την εβδομάδα</b><span>Πρώτα μπαίνουν και όσοι είναι στο σχολείο χωρίς μάθημα 1η/τελευταία ώρα. Αν πάλι κάποιος ξεπερνά το όριο, βγαίνει προσωρινά μία θέση από το ισόγειο (το πολύ 2 στην εβδομάδα). Κλείσε τον διακόπτη για να ξαναμπεί η θέση. <b id="capInfo"></b></span></div>
+    </div>
     <div class="switch-row" style="display:none;">
       <div class="switch on" id="avgSwitch" role="switch" aria-checked="true" tabindex="0"><div class="knob"></div></div>
       <div class="switch-copy"><b>Κοινός μέσος όρος εφημεριών ανά εβδομάδα</b><span>Η κατανομή προσπαθεί, εβδομάδα με την εβδομάδα, να φέρει όλους (εκτός των εξαιρέσεων) στον ίδιο μέσο όρο: όποιος έχει κάνει λιγότερες από τον μέσο όρο στις προηγούμενες εβδομάδες του ιστορικού, προηγείται. <span id="avgInfo"></span></span></div>
@@ -1218,7 +1222,30 @@ function buildDocumentXml(model) {
   // Headings (lines ending in ":") are centered; ordinary note text is
   // left-aligned; blank lines are kept as small spacers.
   const NOTES_TITLE_SZ = 24, NOTES_SZ = 20;
-  const notesTitle = paraXml('ΣΗΜΕΙΩΣΕΙΣ', { bold: true, align: 'center', sz: NOTES_TITLE_SZ, pageBreakBefore: true, after: 120 });
+  // Πινακάκι «εφημερίες ανά εκπαιδευτικό» στη 2η σελίδα, πριν τις σημειώσεις (3 ζεύγη στηλών όνομα | πλήθος).
+  const dt = model.dutyTable || [];
+  let duty = '';
+  if (dt.length) {
+    const G = 3, NW = 2635, CW = 1000, rowsN = Math.ceil(dt.length / G), DSZ = 18, GREY = 'E7EFE5';
+    const hdr = [];
+    for (let g = 0; g < G; g++) { hdr.push(cellXml('Εκπαιδευτικός', { width: NW, bold: true, fill: GREY, sz: DSZ })); hdr.push(cellXml('Εφημ. (αναπλ.)', { width: CW, bold: true, fill: GREY, sz: DSZ - 2 })); }
+    const drows = [rowXml(hdr, 260)];
+    for (let r = 0; r < rowsN; r++) {
+      const cells = [];
+      for (let g = 0; g < G; g++) {
+        const it = dt[g * rowsN + r];
+        cells.push(cellXml(it ? it.name : '', { width: NW, align: 'left', sz: DSZ }));
+        cells.push(cellXml(it ? it.tot + ' (' + it.ext + ')' : '', { width: CW, bold: !!it, sz: DSZ }));
+      }
+      drows.push(rowXml(cells, 240));
+    }
+    const grid = []; for (let g = 0; g < G; g++) grid.push('<w:gridCol w:w="' + NW + '"/><w:gridCol w:w="' + CW + '"/>');
+    duty = paraXml('ΕΦΗΜΕΡΙΕΣ ΑΝΑ ΕΚΠΑΙΔΕΥΤΙΚΟ ΤΗΝ ΕΒΔΟΜΑΔΑ', { bold: true, align: 'center', sz: NOTES_TITLE_SZ, pageBreakBefore: true, after: 40 }) +
+      paraXml('Σε παρένθεση: πόσες από αυτές ως αναπληρωματικός/ή.', { align: 'center', sz: 18, after: 80 }) +
+      '<w:tbl><w:tblPr><w:tblW w:w="' + (G * (NW + CW)) + '" w:type="dxa"/><w:jc w:val="center"/>' + border + '<w:tblLayout w:type="fixed"/></w:tblPr>' +
+      '<w:tblGrid>' + grid.join('') + '</w:tblGrid>' + drows.join('') + '</w:tbl>' + paraXml('', { sz: 8, after: 160 });
+  }
+  const notesTitle = paraXml('ΣΗΜΕΙΩΣΕΙΣ', { bold: true, align: 'center', sz: NOTES_TITLE_SZ, pageBreakBefore: !duty, after: 120 });
   const footLines = String(model.footnote || '').split('\n');
   const foot = footLines.map(line => {
     const t = line.trim();
@@ -1232,7 +1259,7 @@ function buildDocumentXml(model) {
 
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-    '<w:body>' + title + tbl + notesTitle + foot + sectPr + '</w:body></w:document>';
+    '<w:body>' + title + tbl + duty + notesTitle + foot + sectPr + '</w:body></w:document>';
 }
 
 const CONTENT_TYPES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -1305,6 +1332,9 @@ const state = {
   dateLabel: '',
   includeEAE: false,
   avoidDoubleShift: true,
+  capOn: true,           // «κανείς πάνω από cap εφημερίες»: αν δεν γίνεται αλλιώς, βγαίνει προσωρινά θέση από το ισόγειο
+  cap: 4,
+  groundCuts: {},        // dayName -> {A: n, B: n}: θέσεις ισογείου που βγήκαν προσωρινά (για το όριο)
   exclusions: DEFAULT_EXCLUSIONS.slice(),
   maxDays: {},           // teacher name -> max number of duty days this week
   shiftOnly: {},         // name -> {shift:'A'|'B', days:[...]}: εφημερία μόνο σε 1η ή 2η βάρδια (days κενό = όλες οι ημέρες)
@@ -1750,6 +1780,17 @@ function escapeAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '
 
 $('eaeSwitch').addEventListener('click', () => { toggleSwitch('eaeSwitch', v => state.includeEAE = v); autoRegen('Άλλαξε η συμπερίληψη εκπαιδευτικών ΕΑΕ'); });
 $('dblSwitch').addEventListener('click', () => { toggleSwitch('dblSwitch', v => state.avoidDoubleShift = v); autoRegen('Άλλαξε ο κανόνας διπλής εφημερίας'); });
+$('capSwitch').addEventListener('click', () => {
+  toggleSwitch('capSwitch', v => { state.capOn = v; });
+  if (!state.capOn) state.groundCuts = {};
+  autoRegen(state.capOn ? 'Ενεργοποιήθηκε το όριο εφημεριών' : 'Το όριο εφημεριών απενεργοποιήθηκε — οι θέσεις του ισογείου ξαναμπαίνουν');
+  renderCapInfo();
+});
+$('capInput').addEventListener('click', e => e.stopPropagation());
+$('capInput').addEventListener('change', e => {
+  state.cap = Math.max(1, Math.min(9, parseInt(e.target.value, 10) || 4)); e.target.value = state.cap;
+  autoRegen('Άλλαξε το όριο εφημεριών');
+});
 $('avgSwitch').addEventListener('click', () => {
   toggleSwitch('avgSwitch', v => { state.autoAvg = v; });
   updateAvgInfo();
@@ -1799,6 +1840,7 @@ function revealMainUI() {
   $('footnote').value = state.footnote;
   setSwitch('eaeSwitch', state.includeEAE);
   setSwitch('dblSwitch', state.avoidDoubleShift);
+  setSwitch('capSwitch', state.capOn); $('capInput').value = state.cap; renderCapInfo();
   setSwitch('avgSwitch', state.autoAvg);
   setSwitch('grLightSwitch', state.grLight);
   updateAvgInfo();
@@ -1844,6 +1886,7 @@ function buildSessionPayload() {
     dayTimes: state.dayTimes,
     shiftTimes: state.shiftTimes,
     assignments: state.assignments,
+    groundCuts: state.groundCuts || {},
     footnote: state.footnote,
     priorCounts: state.priorCounts ? Object.fromEntries(state.priorCounts) : null,
     priorMeta: state.priorMeta || null,
@@ -1870,6 +1913,7 @@ function applySessionPayload(data) {
   state.dateLabel = data.dateLabel || '';
   state.includeEAE = !!data.includeEAE;
   state.avoidDoubleShift = data.avoidDoubleShift !== false;
+  state.groundCuts = (data.groundCuts && typeof data.groundCuts === 'object') ? data.groundCuts : {};
   state.exclusions = Array.isArray(data.exclusions) ? data.exclusions : DEFAULT_EXCLUSIONS.slice();
   state.lightLoad = Array.isArray(data.lightLoad) ? data.lightLoad : [];
   state.combat = Array.isArray(data.combat) ? data.combat : [];
@@ -1982,12 +2026,127 @@ function runAssignment(dayName, priorCounts, daysUsed, forced) {
     daysUsed: daysUsed !== undefined ? daysUsed : computeDaysUsed(dayName),
     includeEAE: state.includeEAE,
     avoidDoubleShift: state.avoidDoubleShift,
-    positions: state.positions,
+    positions: positionsFor(dayName),
     forcedA: forced ? forced.A : null,
     forcedB: forced ? forced.B : null,
     priorCounts: priorCounts !== undefined ? priorCounts : computeWeekCounts(dayName),
   });
+  try { balanceExtrasDay(dayName); } catch (e) { /* μένει η τοποθέτηση όπως βγήκε */ }
   if (wasAuto) markAutoClean();
+}
+
+/* ---------- όριο εφημεριών ανά εκπαιδευτικό ----------
+   Οι θέσεις μιας ημέρας: όπως στον πίνακα θέσεων, μείον όσες θέσεις ισογείου βγήκαν προσωρινά για το όριο. */
+function positionsFor(dayName) {
+  const c = (state.groundCuts || {})[dayName];
+  if (!c) return state.positions;
+  return state.positions.map((p, i) => i !== 0 ? p : Object.assign({}, p, {
+    countA: Math.max(0, (p.countA || 0) - (c.A || 0)), countB: Math.max(0, (p.countB || 0) - (c.B || 0)) }));
+}
+function weekTotals() {
+  const m = new Map();
+  state.model.days.forEach(d => { const a = state.assignments[d]; if (!a) return;
+    a.slotsA.flat().concat(a.slotsB.flat()).forEach(n => { if (n) m.set(n, (m.get(n) || 0) + 1); }); });
+  return m;
+}
+/* Αν μετά την εξισορρόπηση (που χρησιμοποιεί ήδη και όσους είναι στο σχολείο χωρίς 1η/τελευταία ώρα)
+   κάποιος έχει ακόμα πάνω από το όριο, βγαίνει από μία βάρδια του και η βάρδια αυτή έχει προσωρινά
+   μία θέση ισογείου λιγότερη. Το πολύ 2 θέσεις την εβδομάδα, σε διαφορετικές βάρδιες. */
+function applyCap() {
+  if (!state.capOn || !state.model) return;
+  const cap = state.cap || 4;
+  for (let n = 0; n < 2; n++) {
+    const tot = weekTotals();
+    const over = Array.from(tot.keys()).filter(x => tot.get(x) > cap).sort((x, y) => tot.get(y) - tot.get(x));
+    if (!over.length) return;
+    let done = false;
+    for (const x of over) {
+      const opts = [];
+      state.model.days.forEach(d => ['A', 'B'].forEach(k => {
+        const a = state.assignments[d]; if (!a) return;
+        const S = a[k === 'A' ? 'slotsA' : 'slotsB'];
+        if (S.flat().indexOf(x) === -1) return;
+        if (((state.groundCuts[d] || {})[k] || 0) > 0) return;
+        if (((positionsFor(d)[0] || {})['count' + k] || 0) < 2) return;
+        opts.push({ d, k, inGround: (S[0] || []).indexOf(x) !== -1, cutDay: !!state.groundCuts[d] });
+      }));
+      if (!opts.length) continue;
+      opts.sort((p, q) => (p.cutDay - q.cutDay) || (q.inGround - p.inGround) || (p.k === 'B' ? -1 : 1));
+      const { d, k } = opts[0];
+      state.groundCuts[d] = Object.assign({}, state.groundCuts[d], { [k]: ((state.groundCuts[d] || {})[k] || 0) + 1 });
+      const a = state.assignments[d];
+      const fA = a.slotsA.flat().filter(Boolean), fB = a.slotsB.flat().filter(Boolean);
+      const forced = { A: k === 'A' ? fA.filter(y => y !== x) : fA, B: k === 'B' ? fB.filter(y => y !== x) : fB };
+      runAssignment(d, undefined, undefined, forced);
+      done = true; break;
+    }
+    if (!done) return;
+    try { balanceWeek(); } catch (e) { /* αγνόησε */ }
+  }
+}
+function renderCapInfo() {
+  const el = $('capInfo'); if (!el) return;
+  const cuts = [];
+  Object.keys(state.groundCuts || {}).forEach(d => ['A', 'B'].forEach(k => {
+    if ((state.groundCuts[d] || {})[k]) cuts.push(d + ' ' + (k === 'A' ? 'Α΄' : 'Β΄') + ' βάρδια');
+  }));
+  el.textContent = !state.capOn ? '' : cuts.length
+    ? (cuts.length === 1 ? 'Τώρα έχει βγει προσωρινά μία θέση' : 'Τώρα έχουν βγει προσωρινά ' + cuts.length + ' θέσεις') + ' ισογείου: ' + cuts.join(', ') + '.'
+    : (state.model && Object.keys(state.assignments || {}).length ? 'Δεν χρειάστηκε να βγει θέση.' : '');
+}
+
+/* ---------- ίση κατανομή και στον «αναπληρωματικό» ----------
+   Μέσα στην ίδια βάρδια αλλάζει ποιος από τους ήδη επιλεγμένους μπαίνει στη θέση ΑΝΑΠΛΗΡΩΣΗ, ώστε
+   στην εβδομάδα ο καθένας να είναι αναπληρωματικός όσο γίνεται ίσες φορές (π.χ. 0 ή 1). Δεν αλλάζει
+   ΠΟΙΟΙ κάνουν εφημερία — άρα ούτε το σύνολο του καθενός. Οι «μάχιμοι» δεν μπαίνουν ποτέ αναπληρωματικοί. */
+function extraIndex() {
+  const i = (state.positions || []).findIndex(p => /ΑΝΑΠΛΗΡ/.test(capsNoTonos(p.label || '')));
+  return i >= 0 ? i : 3;
+}
+function weekExtraCounts(skipDay, skipKey) {
+  const X = extraIndex(), m = new Map();
+  Object.keys(state.assignments || {}).forEach(d => {
+    const a = state.assignments[d]; if (!a) return;
+    ['slotsA', 'slotsB'].forEach(k => {
+      if (d === skipDay && k === skipKey) return;
+      ((a[k] || [])[X] || []).forEach(n => { if (n) m.set(n, (m.get(n) || 0) + 1); });
+    });
+  });
+  return m;
+}
+function balanceExtrasDay(d) {
+  const a = state.assignments[d], X = extraIndex();
+  if (!a || !state.model) return;
+  const combat = new Set(state.combat || []);
+  const fixedGround = GROUND_FIXED_FRAGMENTS.map(f => findByNameFragment(state.model, f));
+  const fits = (i, name, k) => {   // ταιριάζει η θέση i με την αίθουσα του name εκείνη την ώρα;
+    const t = findTeacher(name), r = t && t.days[d];
+    const room = r ? (k === 'slotsA' ? (r.p1Room || r.aAltRoom) : (r.p6Room || r.bAltRoom)) : null;
+    const fl = roomFloor(room);
+    if (i === 0) return fixedGround.indexOf(name) !== -1 || room === GROUND_ROOM || fl === 2;
+    if (i === 1) return fl === 2;
+    if (i === 2) return fl === 3;
+    return false;
+  };
+  ['slotsA', 'slotsB'].forEach(k => {
+    const S = a[k];
+    if (!S || !S[X] || !S[X].length) return;
+    const ext = weekExtraCounts(d, k), e = n => ext.get(n) || 0;
+    S[X].forEach((x, xi) => {
+      let best = null;
+      S.forEach((list, i) => {
+        if (i === X) return;
+        (list || []).forEach((y, yi) => {
+          if (!y || combat.has(y) || e(y) >= e(x)) return;
+          if (combat.has(x) && i !== 0 && i !== 2) return;
+          const key = e(y) * 10 + (fits(i, x, k) ? 0 : 1) * 2 + (fits(i, y, k) ? 1 : 0);
+          if (!best || key < best.key) best = { i, yi, y, key };
+        });
+      });
+      if (best) { S[best.i][best.yi] = x; S[X][xi] = best.y; ext.set(best.y, e(best.y) + 1); }
+      else ext.set(x, e(x) + 1);
+    });
+  });
 }
 
 /* Assign every day of the week in one pass, carrying an accumulating duty
@@ -1997,6 +2156,7 @@ function runAssignment(dayName, priorCounts, daysUsed, forced) {
    were imported (state.priorCounts), the count starts from there instead
    of zero, so the fairness spans multiple weeks. */
 function runAssignmentsForAllDays() {
+  state.groundCuts = {};
   const counts = new Map(historyPrior() || []);
   const daysUsed = new Map();
   state.model.days.forEach(dayName => {
@@ -2007,6 +2167,9 @@ function runAssignmentsForAllDays() {
     new Set(all).forEach(n => daysUsed.set(n, (daysUsed.get(n) || 0) + 1));
   });
   try { balanceWeek(); } catch (e) { /* αν αποτύχει η εξισορρόπηση, μένει η αρχική κατανομή */ }
+  try { applyCap(); } catch (e) { /* μένει η κατανομή χωρίς όριο */ }
+  renderCapInfo();
+  try { for (let p = 0; p < 3; p++) state.model.days.forEach(balanceExtrasDay); } catch (e) { /* αγνόησε */ }
   markAutoClean();
 }
 
@@ -2130,7 +2293,7 @@ function computeStats() {
     ['A', 'B'].forEach(shift => {
       const slots = shift === 'A' ? a.slotsA : a.slotsB;
       const seen = new Map();
-      state.positions.forEach((p, i) => {
+      positionsFor(dayName).forEach((p, i) => {
         const names = slots[i] || [];
         const need = shift === 'A' ? p.countA : p.countB;
         if (names.length < need) {
@@ -2459,7 +2622,7 @@ function refreshDayMarks(dayName) {
     const key = shift === 'A' ? 'slotsA' : 'slotsB';
     const pool = shift === 'A' ? a.poolA : a.poolB;
     const names = (a[key][pos] || []);
-    const need = (state.positions[pos] || {})[shift === 'A' ? 'countA' : 'countB'] || 0;
+    const need = (positionsFor(dayName)[pos] || {})[shift === 'A' ? 'countA' : 'countB'] || 0;
     // κόκκινο
     const wrap = row.querySelector('.pos-in'), view = row.querySelector('.pos-view');
     const hasBad = names.some(n => cnt[n] > 1);
@@ -2911,10 +3074,22 @@ async function buildWordFile() {
         })),
       };
     });
+    const X = extraIndex(), tot = new Map(), ext = new Map();
+    state.model.days.forEach(d => {
+      const a = state.assignments[d]; if (!a) return;
+      ['slotsA', 'slotsB'].forEach(k => (a[k] || []).forEach((list, i) => (list || []).forEach(n => {
+        if (!n) return;
+        tot.set(n, (tot.get(n) || 0) + 1);
+        if (i === X) ext.set(n, (ext.get(n) || 0) + 1);
+      })));
+    });
+    const dutyTable = Array.from(tot.keys()).sort((x, y) => x.localeCompare(y, 'el'))
+      .map(n => ({ name: n.replace(/\s+/g, ' ').trim(), tot: tot.get(n), ext: ext.get(n) || 0 }));
     const model = {
       school: state.school || (state.model.school || ''),
       dateLabel: state.dateLabel || (state.model.dateLabel || ''),
       days,
+      dutyTable,
       footnote: state.footnote,
     };
     const blob = await buildDocxBytes(model);
@@ -3136,7 +3311,7 @@ function renderReminders() {
     if (!a) return;
     ['slotsA', 'slotsB'].forEach(k => {
       const key = k === 'slotsA' ? 'countA' : 'countB';
-      state.positions.forEach((p, i) => { gaps += Math.max(0, (p[key] || 0) - ((a[k] && a[k][i]) || []).length); });
+      positionsFor(d).forEach((p, i) => { gaps += Math.max(0, (p[key] || 0) - ((a[k] && a[k][i]) || []).length); });
     });
     const cnt = dayNameCounts(d);
     Object.keys(cnt).forEach(n => { if (cnt[n] > 1) dups++; });
@@ -3316,6 +3491,8 @@ function settingsSnapshot() {
     school: state.school,
     includeEAE: state.includeEAE,
     avoidDoubleShift: state.avoidDoubleShift,
+    capOn: state.capOn,
+    cap: state.cap,
     autoAvg: state.autoAvg,
     exclusions: state.exclusions,
     maxDays: state.maxDays,
@@ -3339,6 +3516,8 @@ function applySettings(d) {
   if (typeof d.school === 'string') state.school = d.school;
   if (typeof d.includeEAE === 'boolean') state.includeEAE = d.includeEAE;
   if (typeof d.avoidDoubleShift === 'boolean') state.avoidDoubleShift = d.avoidDoubleShift;
+  if (typeof d.capOn === 'boolean') state.capOn = d.capOn;
+  if (Number.isFinite(+d.cap) && +d.cap >= 1) state.cap = Math.min(9, Math.round(+d.cap));
   state.autoAvg = false; // ο κανόνας ιστορικού (μέσος όρος εβδομάδων) έχει αφαιρεθεί
   if (strArr(d.exclusions)) state.exclusions = strArr(d.exclusions);
   if (strArr(d.combat)) state.combat = strArr(d.combat);
@@ -3379,6 +3558,7 @@ function refreshSettingsUI() {
   $('footnote').value = state.footnote;
   setSwitch('eaeSwitch', state.includeEAE);
   setSwitch('dblSwitch', state.avoidDoubleShift);
+  setSwitch('capSwitch', state.capOn); $('capInput').value = state.cap; renderCapInfo();
   setSwitch('avgSwitch', state.autoAvg);
   setSwitch('grLightSwitch', state.grLight);
   updateAvgInfo();
@@ -3479,6 +3659,7 @@ function resetEverything(alsoHistory) {
   state.school = '';
   state.includeEAE = false;
   state.avoidDoubleShift = true;
+  state.capOn = true; state.cap = 4; state.groundCuts = {};
   state.autoAvg = false;
   state.exclusions = DEFAULT_EXCLUSIONS.slice();
   state.maxDays = {};
@@ -3498,6 +3679,7 @@ function resetEverything(alsoHistory) {
   $('footnote').value = state.footnote;
   setSwitch('eaeSwitch', state.includeEAE);
   setSwitch('dblSwitch', state.avoidDoubleShift);
+  setSwitch('capSwitch', state.capOn); $('capInput').value = state.cap; renderCapInfo();
   setSwitch('avgSwitch', state.autoAvg);
   setSwitch('grLightSwitch', state.grLight);
   renderPosTable();
